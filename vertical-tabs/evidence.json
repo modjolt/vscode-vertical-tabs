@@ -1,0 +1,16 @@
+{
+  "note": "Selected by the author for this page. A selection is not an approval: publishing needs the person's own approval of the exact plan, in their own terminal.",
+  "approved": [
+    {
+      "file": "evidence/vertical-tabs.png",
+      "alt": "VS Code with workbench.editor.verticalTabs on, two editor groups side by side, each with a column of tabs on its left: file icons, the active tab marked, and a dot on the unsaved one",
+      "approved": true,
+      "size": 288312,
+      "sha256": "a881b186b4fef7953ea5809b0e145fd95ae0e262aceda35ff161f2f64a71515e",
+      "record": {
+        "content": "f3a1e8a6d4409b090fbf9217b0eebb7dc735da43edb6904286043dc3adc9d3e6",
+        "date": "2026-12-19"
+      }
+    }
+  ]
+}

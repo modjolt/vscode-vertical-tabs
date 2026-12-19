@@ -1,0 +1,110 @@
+{
+  "apexMod": 2,
+  "minEngine": "0.1.0",
+  "madeWith": "0.4.0-rc.6",
+  "id": "vertical-tabs",
+  "title": "Vertical tabs in VS Code: a setting that shows each editor group's tabs in a…",
+  "app": "microsoft/vscode",
+  "upstream": "https://github.com/microsoft/vscode",
+  "base": {
+    "ref": "1.151.0",
+    "sha": "b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97"
+  },
+  "requires": [],
+  "checks": [
+    {
+      "name": "vertical",
+      "run": "node \"$MODJOLT_CHECKS/vertical-tabs.mjs\" vertical",
+      "timeout": 300
+    },
+    {
+      "name": "groups",
+      "run": "node \"$MODJOLT_CHECKS/vertical-tabs.mjs\" groups",
+      "timeout": 300
+    },
+    {
+      "name": "stock-unchanged",
+      "run": "node \"$MODJOLT_CHECKS/vertical-tabs.mjs\" stock",
+      "timeout": 300
+    }
+  ],
+  "files": [
+    "src/vs/workbench/browser/parts/editor/editor.ts",
+    "src/vs/workbench/browser/parts/editor/editorGroupView.ts",
+    "src/vs/workbench/browser/parts/editor/media/verticaltabscontrol.css",
+    "src/vs/workbench/browser/parts/editor/verticalTabsControl.ts",
+    "src/vs/workbench/browser/workbench.contribution.ts",
+    "src/vs/workbench/common/editor.ts"
+  ],
+  "guards": [
+    "stock-unchanged"
+  ],
+  "evidence": {
+    "state": "verified",
+    "proven": [
+      "vertical",
+      "groups"
+    ],
+    "guards": [
+      "stock-unchanged"
+    ],
+    "on": {
+      "version": "1.151.0",
+      "commit": "b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97",
+      "os": "darwin-arm64",
+      "osVersion": "27.3",
+      "node": "24.22.3",
+      "date": "2026-12-19"
+    },
+    "record": {
+      "status": "verified",
+      "state": "verified",
+      "ref": "1.151.0",
+      "commit": "b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97",
+      "content": "f3a1e8a6d4409b090fbf9217b0eebb7dc735da43edb6904286043dc3adc9d3e6",
+      "refKind": "tag",
+      "env": {
+        "os": "darwin",
+        "arch": "arm64",
+        "where": "host",
+        "osVersion": "27.3"
+      },
+      "checks": [
+        {
+          "name": "vertical",
+          "role": "proof",
+          "result": "pass"
+        },
+        {
+          "name": "groups",
+          "role": "proof",
+          "result": "pass"
+        },
+        {
+          "name": "stock-unchanged",
+          "role": "guard",
+          "result": "pass"
+        }
+      ],
+      "date": "2026-12-19",
+      "exact": true
+    }
+  },
+  "setup": {
+    "install": "mkdir -p .build/bin && corepack enable --install-directory .build/bin pnpm && PATH=\"$PWD/.build/bin:$PATH\" pnpm install --frozen-lockfile",
+    "test": "npm test",
+    "hints": [],
+    "build": "mkdir -p .build/bin && corepack enable --install-directory .build/bin pnpm && PATH=\"$PWD/.build/bin:$PATH\" node build/next/build-fast.ts"
+  },
+  "hash": "f3a1e8a6d4409b090fbf9217b0eebb7dc735da43edb6904286043dc3adc9d3e6",
+  "listing": {
+    "description": "Vertical tabs in VS Code: a setting that shows each editor group's tabs in a…, for microsoft/vscode 1.151.0. Community mod. Not reviewed by ModJolt. Runs on macOS. Linux not recorded.",
+    "topics": [
+      "vibe-modding",
+      "modjolt-mod",
+      "vscode-mod",
+      "vscode",
+      "javascript"
+    ]
+  }
+}

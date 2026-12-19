@@ -1,0 +1,471 @@
+diff --git a/src/vs/workbench/browser/parts/editor/editor.ts b/src/vs/workbench/browser/parts/editor/editor.ts
+index 36b312852abaadb67fe964be631ac2ceae0b0ea7..add509bf47588a96cb264fbddeacca0663489155 100644
+--- a/src/vs/workbench/browser/parts/editor/editor.ts
++++ b/src/vs/workbench/browser/parts/editor/editor.ts
+@@ -67,6 +67,8 @@ export const DEFAULT_EDITOR_PART_OPTIONS: IEditorPartOptions = {
+ 	doubleClickTabToToggleEditorGroupSizes: 'expand',
+ 	editorActionsLocation: 'default',
+ 	wrapTabs: false,
++	verticalTabs: false,
++	verticalTabsWidth: 200,
+ 	enablePreviewFromQuickOpen: false,
+ 	scrollToSwitchTabs: false,
+ 	enablePreviewFromCodeNavigation: false,
+@@ -128,8 +130,9 @@ function validateEditorPartOptions(options: IEditorPartOptions): IEditorPartOpti
+ 		options.showTabs = options.showTabs ? 'multiple' : 'single';
+ 	}
+ 
+-	return verifyObject<IEditorPartOptions>({
++	const verified = verifyObject<IEditorPartOptions>({
+ 		'wrapTabs': new BooleanVerifier(DEFAULT_EDITOR_PART_OPTIONS.wrapTabs),
++		'verticalTabs': new BooleanVerifier(DEFAULT_EDITOR_PART_OPTIONS.verticalTabs),
+ 		'scrollToSwitchTabs': new BooleanVerifier(DEFAULT_EDITOR_PART_OPTIONS.scrollToSwitchTabs),
+ 		'highlightModifiedTabs': new BooleanVerifier(DEFAULT_EDITOR_PART_OPTIONS.highlightModifiedTabs),
+ 		'tabActionReserveSpace': new BooleanVerifier(DEFAULT_EDITOR_PART_OPTIONS.tabActionReserveSpace),
+@@ -157,6 +160,7 @@ function validateEditorPartOptions(options: IEditorPartOptions): IEditorPartOpti
+ 
+ 		'tabSizingFixedMinWidth': new NumberVerifier(DEFAULT_EDITOR_PART_OPTIONS.tabSizingFixedMinWidth),
+ 		'tabSizingFixedMaxWidth': new NumberVerifier(DEFAULT_EDITOR_PART_OPTIONS.tabSizingFixedMaxWidth),
++		'verticalTabsWidth': new NumberVerifier(DEFAULT_EDITOR_PART_OPTIONS.verticalTabsWidth),
+ 
+ 		'showTabs': new EnumVerifier(DEFAULT_EDITOR_PART_OPTIONS.showTabs, ['multiple', 'single', 'none']),
+ 		'tabActionLocation': new EnumVerifier(DEFAULT_EDITOR_PART_OPTIONS.tabActionLocation, ['left', 'right']),
+@@ -186,6 +190,16 @@ function validateEditorPartOptions(options: IEditorPartOptions): IEditorPartOpti
+ 			'colors': new BooleanVerifier(DEFAULT_EDITOR_PART_OPTIONS.decorations.colors)
+ 		}),
+ 	}, options);
++
++	// Vertical tabs list the editors beside the group, so the tab bar shows the active editor only
++	if (verified.verticalTabs) {
++		verified.verticalTabsWidth = Math.min(600, Math.max(120, Math.round(verified.verticalTabsWidth)));
++		if (verified.showTabs === 'multiple') {
++			verified.showTabs = 'single';
++		}
++	}
++
++	return verified;
+ }
+ 
+ /**
+diff --git a/src/vs/workbench/browser/parts/editor/editorGroupView.ts b/src/vs/workbench/browser/parts/editor/editorGroupView.ts
+index f3ff5dddf27b4be282d5d1797cc1aa2b479a797e..5e348aa74e360ba07018c991d47dd0a402b84167 100644
+--- a/src/vs/workbench/browser/parts/editor/editorGroupView.ts
++++ b/src/vs/workbench/browser/parts/editor/editorGroupView.ts
+@@ -57,6 +57,7 @@ import { defaultProgressBarStyles } from '../../../../platform/theme/browser/def
+ import { IBoundarySashes } from '../../../../base/browser/ui/sash/sash.js';
+ import { EditorGroupWatermark } from './editorGroupWatermark.js';
+ import { EditorTitleControl } from './editorTitleControl.js';
++import { VerticalTabsControl } from './verticalTabsControl.js';
+ import { EditorPane } from './editorPane.js';
+ import { IEditorResolverService } from '../../../services/editor/common/editorResolverService.js';
+ import { IHostService } from '../../../services/host/browser/host.js';
+@@ -133,6 +134,8 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 
+ 	private readonly titleContainer: HTMLElement;
+ 	private readonly titleControl: EditorTitleControl;
++	private readonly verticalTabs: VerticalTabsControl | undefined;
++	private verticalTabsShown = false;
+ 
+ 	private readonly progressBar: ProgressBar;
+ 
+@@ -246,6 +249,11 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 			// Title control
+ 			this.titleControl = this._register(this.scopedInstantiationService.createInstance(EditorTitleControl, this.titleContainer, this.editorPartsView, this.groupsView, this, this.model, options?.menuIds, options?.showHeader === true, options?.reserveHeaderSpace, options?.useModernUITabs === true, options?.showHeaderFor));
+ 
++			// Vertical tabs, for ordinary editor groups (not those that bring their own header, like the terminals part)
++			if (!options?.showHeader && !options?.hideLockActions && !options?.menuIds?.headerPrimary && !options?.menuIds?.headerSecondary) {
++				this.verticalTabs = this._register(this.scopedInstantiationService.createInstance(VerticalTabsControl, this.element, this, this.groupsView));
++			}
++
+ 			// Editor container
+ 			this.editorContainer = $('.editor-container');
+ 			this.element.appendChild(this.editorContainer);
+@@ -660,6 +668,11 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 		// The editors changed, which can change who provides the title
+ 		this.updateTitleProvidedByEditor();
+ 
++		// The first editor opened or the last one closed shows or hides the vertical tabs
++		if (this.lastLayout && this.verticalTabsShown !== this.getVerticalTabsWidth(this.lastLayout.width) > 0) {
++			this.relayout();
++		}
++
+ 		// Handle within
+ 
+ 		switch (e.kind) {
+@@ -874,6 +887,14 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 		// Title control
+ 		this.titleControl.updateOptions(event.oldPartOptions, event.newPartOptions);
+ 
++		// Vertical tabs turned on or off, or a new width, or their icons
++		if (event.oldPartOptions.verticalTabs !== event.newPartOptions.verticalTabs || event.oldPartOptions.verticalTabsWidth !== event.newPartOptions.verticalTabsWidth) {
++			this.relayout();
++		}
++		if (event.oldPartOptions.showIcons !== event.newPartOptions.showIcons) {
++			this.verticalTabs?.refresh();
++		}
++
+ 		// Title control switch between singleEditorTabs, multiEditorTabs and multiRowEditorTabs
+ 		if (
+ 			event.oldPartOptions.showTabs !== event.newPartOptions.showTabs ||
+@@ -2350,6 +2371,28 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 		this.lastLayout = { width, height, top, left };
+ 		this.element.classList.toggle('max-height-478px', height <= 478);
+ 
++		// Vertical tabs take a column on the left, the title and the editor the rest
++		const verticalTabsWidth = this.getVerticalTabsWidth(width);
++		this.verticalTabsShown = verticalTabsWidth > 0;
++		this.element.classList.toggle('vertical-tabs-shown', this.verticalTabsShown);
++		this.verticalTabs?.setVisible(this.verticalTabsShown);
++		this.verticalTabs?.layout(verticalTabsWidth, height);
++		this.titleContainer.style.marginLeft = this.verticalTabsShown ? `${verticalTabsWidth}px` : '';
++		this.doLayout(width - verticalTabsWidth, height, top, left + verticalTabsWidth, verticalTabsWidth);
++	}
++
++	private getVerticalTabsWidth(groupWidth: number): number {
++		const options = this.groupsView.partOptions;
++		if (!this.verticalTabs || !options.verticalTabs || this.isEmpty) {
++			return 0;
++		}
++
++		// leave the editor at least its minimum width
++		return Math.max(0, Math.min(options.verticalTabsWidth, groupWidth - this.editorPane.minimumWidth));
++	}
++
++	private doLayout(width: number, height: number, top: number, left: number, verticalTabsWidth: number): void {
++
+ 		const contentWidth = Math.max(0, width - this._contentLeftInset - this._contentRightInset);
+ 		const headerSpansContentInset = (this._contentLeftInset > 0 || this._contentRightInset > 0) && this.headerSpansContentInset?.(this.activeEditor ?? undefined) === true;
+ 		const headerWidth = headerSpansContentInset ? width : contentWidth;
+@@ -2372,7 +2415,7 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 		this.editorContainer.style.width = `${contentWidth}px`;
+ 		this.editorContainer.style.height = `${editorHeight}px`;
+ 		this.editorContainer.style.marginTop = this._contentTopInset > 0 ? `${this._contentTopInset}px` : '';
+-		this.editorContainer.style.marginLeft = this._contentLeftInset > 0 ? `${this._contentLeftInset}px` : '';
++		this.editorContainer.style.marginLeft = this._contentLeftInset + verticalTabsWidth > 0 ? `${this._contentLeftInset + verticalTabsWidth}px` : '';
+ 		this.editorPane.layout({ width: contentWidth, height: editorHeight, top: top + titleControlSize.height + this._contentTopInset, left: left + this._contentLeftInset });
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/parts/editor/media/verticaltabscontrol.css b/src/vs/workbench/browser/parts/editor/media/verticaltabscontrol.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..a389fdd00c4b267b1f5931a26ab70032266652ac
+--- /dev/null
++++ b/src/vs/workbench/browser/parts/editor/media/verticaltabscontrol.css
+@@ -0,0 +1,117 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++/* Vertical tabs: a column on the left of the editor group */
++
++.monaco-workbench .part.editor > .content .editor-group-container.vertical-tabs-shown {
++	position: relative;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs {
++	position: absolute;
++	left: 0;
++	top: 0;
++	box-sizing: border-box;
++	overflow-x: hidden;
++	overflow-y: auto;
++	z-index: 1;
++	padding: 4px 0;
++	background-color: var(--vscode-editorGroupHeader-tabsBackground);
++	border-right: 1px solid var(--vscode-editorGroupHeader-tabsBorder, var(--vscode-editorGroup-border, transparent));
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs.hidden,
++.monaco-workbench .part.editor > .content .editor-group-container.empty > .vertical-tabs {
++	display: none;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab {
++	position: relative;
++	display: flex;
++	align-items: center;
++	height: 28px;
++	padding: 0 4px 0 12px;
++	cursor: pointer;
++	color: var(--vscode-tab-inactiveForeground);
++	background-color: var(--vscode-tab-inactiveBackground);
++	border-left: 2px solid transparent;
++	outline-offset: -1px;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab:hover {
++	background-color: var(--vscode-tab-hoverBackground, var(--vscode-list-hoverBackground));
++	color: var(--vscode-tab-hoverForeground, inherit);
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab.active {
++	color: var(--vscode-tab-unfocusedActiveForeground);
++	background-color: var(--vscode-tab-unfocusedActiveBackground, var(--vscode-tab-activeBackground));
++	border-left-color: var(--vscode-tab-unfocusedActiveBorderTop, transparent);
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container.active > .vertical-tabs > .vertical-tab.active {
++	color: var(--vscode-tab-activeForeground);
++	background-color: var(--vscode-tab-activeBackground);
++	border-left-color: var(--vscode-tab-activeBorderTop, var(--vscode-focusBorder));
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab:focus-visible {
++	outline: 1px solid var(--vscode-focusBorder);
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab > .vertical-tab-label {
++	flex: 1;
++	min-width: 0;
++	overflow: hidden;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab > .vertical-tab-label .monaco-icon-label {
++	line-height: 28px;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab > .vertical-tab-label .monaco-icon-label-container {
++	overflow: hidden;
++	text-overflow: ellipsis;
++	white-space: nowrap;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab > .vertical-tab-close,
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab > .vertical-tab-dirty {
++	flex: none;
++	width: 20px;
++	height: 20px;
++	line-height: 20px;
++	text-align: center;
++	border-radius: 4px;
++}
++
++/* the close button shows on the active row and on hover; a dirty row shows a dot until hovered */
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab > .vertical-tab-close {
++	visibility: hidden;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab.active > .vertical-tab-close,
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab:hover > .vertical-tab-close {
++	visibility: visible;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab > .vertical-tab-close:hover {
++	background-color: var(--vscode-toolbar-hoverBackground);
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab > .vertical-tab-dirty {
++	position: absolute;
++	right: 4px;
++	font-size: 10px;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab.dirty > .vertical-tab-close,
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab.dirty:hover > .vertical-tab-dirty {
++	visibility: hidden;
++}
++
++.monaco-workbench .part.editor > .content .editor-group-container > .vertical-tabs > .vertical-tab.dirty:hover > .vertical-tab-close {
++	visibility: visible;
++}
+diff --git a/src/vs/workbench/browser/parts/editor/verticalTabsControl.ts b/src/vs/workbench/browser/parts/editor/verticalTabsControl.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e85065aa19690aeb7eed141c85e7d592ea46ff6c
+--- /dev/null
++++ b/src/vs/workbench/browser/parts/editor/verticalTabsControl.ts
+@@ -0,0 +1,159 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import './media/verticaltabscontrol.css';
++import { $, addDisposableListener, EventHelper, EventType, isHTMLElement } from '../../../../base/browser/dom.js';
++import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
++import { Codicon } from '../../../../base/common/codicons.js';
++import { KeyCode } from '../../../../base/common/keyCodes.js';
++import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
++import { ThemeIcon } from '../../../../base/common/themables.js';
++import { localize } from '../../../../nls.js';
++import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
++import { EditorResourceAccessor, EditorsOrder, SideBySideEditor, Verbosity } from '../../../common/editor.js';
++import { EditorInput } from '../../../common/editor/editorInput.js';
++import { DEFAULT_LABELS_CONTAINER, ResourceLabels } from '../../labels.js';
++import { IEditorGroupsView, IEditorGroupView } from './editor.js';
++
++/**
++ * Vertical tabs: the editors of a group listed in a column on its left, one row each,
++ * in the order of the tabs. Shown when `workbench.editor.verticalTabs` is on; the tab
++ * bar above the editor then shows the active editor only.
++ */
++export class VerticalTabsControl extends Disposable {
++
++	readonly element: HTMLElement;
++
++	private readonly labels: ResourceLabels;
++	private readonly rows = this._register(new DisposableStore());
++
++	constructor(
++		parent: HTMLElement,
++		private readonly groupView: IEditorGroupView,
++		private readonly groupsView: IEditorGroupsView,
++		@IInstantiationService instantiationService: IInstantiationService
++	) {
++		super();
++
++		this.element = $('.vertical-tabs.hidden', { role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': localize('verticalTabs', "Open Editors") });
++		parent.insertBefore(this.element, parent.firstChild);
++
++		this.labels = this._register(instantiationService.createInstance(ResourceLabels, DEFAULT_LABELS_CONTAINER));
++
++		this._register(this.groupView.onDidModelChange(() => this.render()));
++		this._register(this.groupView.onDidActiveEditorChange(() => this.render()));
++	}
++
++	private visible = false;
++
++	setVisible(visible: boolean): void {
++		if (this.visible === visible) {
++			return;
++		}
++		this.visible = visible;
++		this.element.classList.toggle('hidden', !visible);
++		this.render();
++	}
++
++	refresh(): void {
++		this.render();
++	}
++
++	layout(width: number, height: number): void {
++		this.element.style.width = `${width}px`;
++		this.element.style.height = `${height}px`;
++	}
++
++	private render(): void {
++		this.rows.clear();
++		this.labels.clear();
++		this.element.textContent = '';
++		if (!this.visible) {
++			return;
++		}
++
++		// file icons from the icon theme, as in the tabs, when the tabs show them
++		this.element.classList.toggle('show-file-icons', this.groupsView.partOptions.showIcons);
++
++		const active = this.groupView.activeEditor;
++		const editors = this.groupView.getEditors(EditorsOrder.SEQUENTIAL);
++		for (const editor of editors) {
++			this.element.appendChild(this.renderRow(editor, editor === active));
++		}
++	}
++
++	private renderRow(editor: EditorInput, isActive: boolean): HTMLElement {
++		const isPreview = !this.groupView.isPinned(editor);
++		const isSticky = this.groupView.isSticky(editor);
++		const isDirty = editor.isDirty() && !editor.isSaving();
++
++		const row = $('.vertical-tab', { role: 'tab', tabIndex: isActive ? 0 : -1, 'aria-selected': String(isActive) });
++		row.classList.toggle('active', isActive);
++		row.classList.toggle('preview', isPreview);
++		row.classList.toggle('sticky', isSticky);
++		row.classList.toggle('dirty', isDirty);
++
++		const labelContainer = row.appendChild($('.vertical-tab-label'));
++		const label = this.labels.create(labelContainer, { supportIcons: true });
++		label.setResource({
++			resource: EditorResourceAccessor.getOriginalUri(editor, { supportSideBySide: SideBySideEditor.BOTH }),
++			name: editor.getName(),
++			description: undefined
++		}, {
++			italic: isPreview,
++			extraClasses: editor.getLabelExtraClasses(),
++			title: editor.getTitle(Verbosity.LONG),
++			icon: editor.getIcon()
++		});
++
++		const close = row.appendChild($('.vertical-tab-close', { role: 'button', title: localize('closeVerticalTab', "Close"), 'aria-label': localize('closeVerticalTabNamed', "Close {0}", editor.getName()) }));
++		close.classList.add(...ThemeIcon.asClassNameArray(Codicon.close));
++		if (isDirty) {
++			row.appendChild($('.vertical-tab-dirty')).classList.add(...ThemeIcon.asClassNameArray(Codicon.circleFilled));
++		}
++
++		const store = this.rows;
++		store.add(addDisposableListener(close, EventType.MOUSE_DOWN, e => EventHelper.stop(e, true)));
++		store.add(addDisposableListener(close, EventType.CLICK, e => {
++			EventHelper.stop(e, true);
++			this.groupView.closeEditor(editor, { preserveFocus: true });
++		}));
++		store.add(addDisposableListener(row, EventType.MOUSE_DOWN, e => {
++			if (e.button === 1) {
++				EventHelper.stop(e, true); // no autoscroll on middle click
++			}
++		}));
++		store.add(addDisposableListener(row, EventType.AUXCLICK, e => {
++			if (e.button === 1) {
++				EventHelper.stop(e, true);
++				this.groupView.closeEditor(editor, { preserveFocus: true });
++			}
++		}));
++		store.add(addDisposableListener(row, EventType.CLICK, e => {
++			if (e.button === 0) {
++				this.groupView.openEditor(editor);
++			}
++		}));
++		store.add(addDisposableListener(row, EventType.DBLCLICK, e => {
++			EventHelper.stop(e);
++			this.groupView.pinEditor(editor);
++		}));
++		store.add(addDisposableListener(row, EventType.KEY_DOWN, e => {
++			const event = new StandardKeyboardEvent(e);
++			if (event.equals(KeyCode.Enter) || event.equals(KeyCode.Space)) {
++				EventHelper.stop(e, true);
++				this.groupView.openEditor(editor);
++			} else if (event.equals(KeyCode.DownArrow) || event.equals(KeyCode.UpArrow)) {
++				EventHelper.stop(e, true);
++				const next = event.equals(KeyCode.DownArrow) ? row.nextElementSibling : row.previousElementSibling;
++				if (isHTMLElement(next)) {
++					next.focus();
++				}
++			}
++		}));
++
++		return row;
++	}
++}
+diff --git a/src/vs/workbench/browser/workbench.contribution.ts b/src/vs/workbench/browser/workbench.contribution.ts
+index 32ad5f27d85151ade6189b25a636fa39fe2ccfa7..4eebf532ce8cb41b53cc42676a8b2e31b789b0da 100644
+--- a/src/vs/workbench/browser/workbench.contribution.ts
++++ b/src/vs/workbench/browser/workbench.contribution.ts
+@@ -97,6 +97,18 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
+ 				'markdownDescription': localize({ comment: ['{0}, {1} will be a setting name rendered as a link'], key: 'wrapTabs' }, "Controls whether tabs should be wrapped over multiple lines when exceeding available space or whether a scrollbar should appear instead. This value is ignored when {0} is not set to '{1}'.", '`#workbench.editor.showTabs#`', '`multiple`'),
+ 				'default': false
+ 			},
++			'workbench.editor.verticalTabs': {
++				'type': 'boolean',
++				'markdownDescription': localize({ comment: ['{0}, {1}, {2} will be a setting name or value rendered as a link or code'], key: 'verticalTabs' }, "Controls whether the tabs of each editor group are shown in a column on its left, one row per editor, instead of in the tab bar. The tab bar then shows the active editor only, as when {0} is set to '{1}'. The width of the column is set with {2}.", '`#workbench.editor.showTabs#`', '`single`', '`#workbench.editor.verticalTabsWidth#`'),
++				'default': false
++			},
++			'workbench.editor.verticalTabsWidth': {
++				'type': 'number',
++				'minimum': 120,
++				'maximum': 600,
++				'markdownDescription': localize({ comment: ['{0} will be a setting name rendered as a link'], key: 'verticalTabsWidth' }, "Controls the width in pixels of the column of tabs when {0} is enabled.", '`#workbench.editor.verticalTabs#`'),
++				'default': 200
++			},
+ 			[NEW_TAB_BUTTON_SETTING]: {
+ 				'type': 'boolean',
+ 				tags: ['experimental', 'onExp'],
+diff --git a/src/vs/workbench/common/editor.ts b/src/vs/workbench/common/editor.ts
+index 715773ec5a0cac32eca8cd887e37ed73b0de5b2c..5f8b75a3f8cca0fdc6de29520045d7939c12c7b2 100644
+--- a/src/vs/workbench/common/editor.ts
++++ b/src/vs/workbench/common/editor.ts
+@@ -1340,6 +1340,8 @@ export interface IEditorPartDecorationOptions extends Required<IEditorPartDecora
+ interface IEditorPartConfiguration {
+ 	showTabs?: 'multiple' | 'single' | 'none';
+ 	wrapTabs?: boolean;
++	verticalTabs?: boolean;
++	verticalTabsWidth?: number;
+ 	scrollToSwitchTabs?: boolean;
+ 	highlightModifiedTabs?: boolean;
+ 	tabActionLocation?: 'left' | 'right';
